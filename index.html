@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Necromunda Tile Randomizer</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    :root {
+  --gap: 6px;
+  --tile: 128px;
+  --bg: #1a1a1a;
+  --panel: #2a2a2a;
+  --accent: #c0392b;   /* deep hazard red */
+  --accent2: #e67e22;  /* rusty orange */
+  --text: #e0e0e0;
+  --muted: #999;
+}
+
+body {
+  font-family: 'Consolas', 'Courier New', monospace;
+  background: var(--bg);
+  color: var(--text);
+  padding: 20px;
+  max-width: 1000px;
+  margin: 0 auto;
+}
+
+h1 {
+  font-size: 1.6rem;
+  margin-bottom: 16px;
+  text-transform: uppercase;
+  letter-spacing: 2px;
+  color: var(--accent2);
+  border-bottom: 2px solid var(--accent);
+  padding-bottom: 6px;
+}
+
+.controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(200px,1fr));
+  gap: 12px 20px;
+  align-items: start;
+  background: var(--panel);
+  border: 2px solid #444;
+  border-radius: 8px;
+  padding: 12px;
+  box-shadow: 0 0 12px rgba(0,0,0,0.6) inset;
+}
+
+.controls label,
+legend {
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+fieldset {
+  border: 1px solid #444;
+  border-radius: 6px;
+  padding: 8px;
+  background: #222;
+}
+
+legend {
+  color: var(--accent2);
+  text-transform: uppercase;
+  font-size: 0.8rem;
+  letter-spacing: 1px;
+}
+
+input, button {
+  background: #111;
+  border: 1px solid #444;
+  color: var(--text);
+  padding: 4px 6px;
+  border-radius: 4px;
+}
+
+input[type=checkbox] {
+  accent-color: var(--accent2);
+}
+
+input[type=number],
+input[type=range] {
+  width: 70px;
+}
+
+button {
+  background: linear-gradient(180deg, var(--accent2), var(--accent));
+  border: none;
+  font-weight: bold;
+  cursor: pointer;
+  color: #fff;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  box-shadow: 0 2px 4px rgba(0,0,0,0.6);
+  transition: background 0.2s ease, transform 0.1s ease;
+}
+
+button:disabled {
+  background: #555;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+button:hover:not(:disabled) {
+  background: linear-gradient(180deg, #ff8a3c, var(--accent));
+}
+
+button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.buttons {
+  margin-top: 12px;
+  display: flex;
+  gap: 10px;
+}
+
+#board {
+  display: grid;
+  gap: var(--gap);
+  margin-top: 18px;
+  padding: 10px;
+  background: #111;
+  border: 2px solid #333;
+  border-radius: 8px;
+  box-shadow: 0 0 14px rgba(0,0,0,0.7) inset;
+}
+
+.tile {
+  width: var(--tile);
+  height: var(--tile);
+  object-fit: cover;
+  box-shadow: 0 0 6px rgba(0,0,0,0.7);
+  background: #000;
+}
+
+.hint {
+  margin-top: 8px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.danger {
+  color: #ff4d4d;
+  font-weight: bold;
+}
+  </style>
+</head>
+<body>
+  <h1>Necromunda Tile Randomizer</h1>
+
+  <div class="controls">
+    <div class="stack">
+      <label>Rows <input type="number" id="rows" value="2" min="1" step="1"></label>
+      <label>Cols <input type="number" id="cols" value="3" min="1" step="1"></label>
+    </div>
+
+    <fieldset>
+      <legend>Tile sets</legend>
+      <label><input type="checkbox" id="set-underhive" checked> Underhive</label>
+      <label><input type="checkbox" id="set-badzone" checked> Badzone Delta-7</label>
+    </fieldset>
+
+    <fieldset>
+      <legend>Options</legend>
+      <label><input type="checkbox" id="allowRepeats"> Allow repeats</label>
+      <!--      <label><input type="checkbox" id="rotate" checked> Random rotation (0/90/180/270)</label>-->
+    </fieldset>
+
+    <fieldset>
+      <legend>Appearance</legend>
+      <label>Tile size
+        <input type="range" id="tileSize" min="64" max="256" value="128" step="16">
+      </label>
+      <label>Gap
+        <input type="range" id="gap" min="0" max="16" value="0" step="1">
+      </label>
+    </fieldset>
+  </div>
+
+  <div class="buttons">
+    <button id="generate">Generate Board</button>
+    <button id="download" disabled>Download PNG</button>
+  </div>
+  <div class="hint">Tip: Without repeats you can place up to <b>18</b> tiles total (9 Underhive + 9 Badzone). If you select only one set, the limit is <b>9</b>.</div>
+  <div id="warn" class="hint danger" aria-live="polite"></div>
+
+  <div id="board" aria-live="polite"></div>
+
+<script>
+/* ---------- Configure available tiles (two-sided physical tiles) ---------- */
+const MAKE_PAIRS = (prefix) =>
+  Array.from({ length: 9 }, (_, i) => [`${prefix}_A${i+1}.png`, `${prefix}_B${i+1}.png`]);
+
+const SETS = {
+  underhive: MAKE_PAIRS("Underhive"),
+  badzone: MAKE_PAIRS("Badzone")
+};
+
+/* ----------------------- Utility: Fisher–Yates shuffle -------------------- */
+function shuffle(arr) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+/* ----------------------- Build the selection pool ------------------------ */
+function getSelectedPhysicalTiles() {
+  const useUnderhive = document.getElementById("set-underhive").checked;
+  const useBadzone   = document.getElementById("set-badzone").checked;
+
+  let pool = [];
+  if (useUnderhive) pool = pool.concat(SETS.underhive);
+  if (useBadzone)   pool = pool.concat(SETS.badzone);
+  return pool; // each entry is a pair: [front, back]
+}
+
+/* --------------------------- Pick a board -------------------------------- */
+function pickBoard(rows, cols, { allowRepeats, rotate, pool }) {
+  const need = rows * cols;
+
+  if (pool.length === 0) {
+    throw new Error("Please select at least one tile set.");
+  }
+  if (!allowRepeats && need > pool.length) {
+    const msg = `Not enough unique tiles without repeats. Requested ${need}, but selected sets provide ${pool.length}.`;
+    throw new Error(msg);
+  }
+
+  // Choose physical tiles (pairs). If repeats -> sample with replacement
+  let chosenPairs;
+  if (allowRepeats) {
+    chosenPairs = Array.from({ length: need }, () => pool[Math.floor(Math.random() * pool.length)]);
+  } else {
+    chosenPairs = shuffle([...pool]).slice(0, need);
+  }
+
+  // For each physical tile, pick side (a/b) and orientation (cardinal)
+  return chosenPairs.map(pair => {
+    const side = Math.floor(Math.random() * 2);
+    const img = pair[side];
+    const rot = rotate ? [0,90,180,270][Math.floor(Math.random() * 4)] : 0;
+    return { img, rot };
+  });
+}
+
+/* --------------------------- Render to DOM ------------------------------- */
+function renderBoard(picked, rows, cols, tileSize, gap) {
+  const board = document.getElementById("board");
+  board.style.setProperty("--tile", `${tileSize}px`);
+  board.style.setProperty("--gap", `${gap}px`);
+  board.style.gridTemplateColumns = `repeat(${cols}, var(--tile))`;
+  board.innerHTML = "";
+
+  picked.forEach(tile => {
+    const img = document.createElement("img");
+    img.src = tile.img;
+    img.className = "tile";
+    img.alt = "";
+    img.decoding = "async";
+    img.loading = "eager";
+    img.style.transform = `rotate(${tile.rot}deg)`;
+    board.appendChild(img);
+  });
+}
+
+/* ------------------------ Draw to Canvas (PNG) --------------------------- */
+function loadImage(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = (e) => reject(new Error(`Failed to load ${src}`));
+    img.src = src;
+  });
+}
+
+async function drawToCanvas(picked, rows, cols, tilePx, gapPx) {
+  const canvas = document.createElement("canvas");
+  canvas.width  = cols * (tilePx + gapPx) - gapPx;
+  canvas.height = rows * (tilePx + gapPx) - gapPx;
+  const ctx = canvas.getContext("2d");
+
+  // Preload all images first
+  const imgs = await Promise.all(picked.map(t => loadImage(t.img)));
+
+  picked.forEach((tile, i) => {
+    const r = Math.floor(i / cols);
+    const c = i % cols;
+    const x = c * (tilePx + gapPx);
+    const y = r * (tilePx + gapPx);
+
+    const img = imgs[i];
+    ctx.save();
+    ctx.translate(x + tilePx / 2, y + tilePx / 2);
+    ctx.rotate(tile.rot * Math.PI / 180);
+    ctx.drawImage(img, -tilePx / 2, -tilePx / 2, tilePx, tilePx);
+    ctx.restore();
+  });
+
+  return canvas;
+}
+
+/* ------------------------------ Wiring ---------------------------------- */
+const els = {
+  rows: document.getElementById("rows"),
+  cols: document.getElementById("cols"),
+  allowRepeats: document.getElementById("allowRepeats"),
+//  rotate: document.getElementById("rotate"),
+  tileSize: document.getElementById("tileSize"),
+  gap: document.getElementById("gap"),
+  generate: document.getElementById("generate"),
+  download: document.getElementById("download"),
+  warn: document.getElementById("warn"),
+};
+
+let lastPicked = null;
+let lastRows = 0, lastCols = 0, lastTile = 128, lastGap = 4;
+
+function syncCSS() {
+  document.documentElement.style.setProperty("--tile", `${els.tileSize.value}px`);
+  document.documentElement.style.setProperty("--gap", `${els.gap.value}px`);
+}
+syncCSS();
+
+els.tileSize.addEventListener("input", syncCSS);
+els.gap.addEventListener("input", syncCSS);
+
+els.generate.addEventListener("click", async () => {
+  els.warn.textContent = "";
+  els.download.disabled = true;
+
+  const rows = Math.max(1, parseInt(els.rows.value, 10) || 1);
+  const cols = Math.max(1, parseInt(els.cols.value, 10) || 1);
+  const allowRepeats = els.allowRepeats.checked;
+//  const rotate = els.rotate.checked;
+  const rotate = true;
+  const tilePx = parseInt(els.tileSize.value, 10);
+  const gapPx = parseInt(els.gap.value, 10);
+
+  try {
+    const pool = getSelectedPhysicalTiles();
+    const picked = pickBoard(rows, cols, { allowRepeats, rotate, pool });
+    renderBoard(picked, rows, cols, tilePx, gapPx);
+
+    // Prepare canvas for download
+    const canvas = await drawToCanvas(picked, rows, cols, tilePx, gapPx);
+    els.download.disabled = false;
+    els.download.onclick = () => {
+      const a = document.createElement("a");
+      a.download = `board_${rows}x${cols}.png`;
+      a.href = canvas.toDataURL("image/png");
+      a.click();
+    };
+
+    lastPicked = picked; lastRows = rows; lastCols = cols; lastTile = tilePx; lastGap = gapPx;
+  } catch (err) {
+    els.warn.textContent = err.message;
+  }
+});
+</script>
+</body>
+</html>
